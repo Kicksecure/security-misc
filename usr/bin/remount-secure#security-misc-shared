@@ -39,8 +39,13 @@ set -o pipefail
 set -o errtrace
 shopt -s inherit_errexit
 shopt -s shift_verbose
+export LC_ALL=C
 
 init() {
+   running_as_root='false'
+   most_noexec_maybe=''
+   home_noexec_maybe=''
+
    if test -o xtrace ; then
       output_command=( true )
    else
@@ -49,24 +54,23 @@ init() {
 
    "${output_command[@]}" "$0: INFO: START"
 
-   ## dracut does not have id. Saving space in initial ramdisk.
-   if command -v id &>/dev/null ; then
-      if [ "$(id -u)" != "0" ]; then
-         "${output_command[@]}" "ERROR: must be run as root! sudo $0"
-         exit 1
-      fi
-   fi
-
-   mkdir --parents "/run/remount-secure"
-   exit_code=0
-
    ## dracut sets NEWROOT=/sysroot
    [[ -v NEWROOT ]] || NEWROOT=""
    if [ "${NEWROOT}" = "" ]; then
       "${output_command[@]}" "INFO: dracut detected: no"
+      if [ "$(id -u)" = "0" ]; then
+         running_as_root='true'
+         mkdir --parents -- "/run/remount-secure"
+      fi
    else
       "${output_command[@]}" "INFO: dracut detected: yes - NEWROOT: '${NEWROOT}'"
+      ## dracut does not have id. Saving space in initial ramdisk.
+      running_as_root='true'
+      mkdir --parents -- "/run/remount-secure"
    fi
+
+   exit_code=0
+   deviation_count=0
 
    ## Debugging.
    #echo "ls -la /root/"
@@ -77,6 +81,39 @@ init() {
    #env || true
 }
 
+require_root_maybe() {
+   if [ "${option_check}" = "false" ] \
+      && [ "${running_as_root}" = 'false' ]; then
+      "${output_command[@]}" "ERROR: must be run as root unless using --check! sudo $0"
+      exit 1
+   fi
+}
+
+level_to_mount_options() {
+   case "${1:-}" in
+      0)
+         "${output_command[@]}" "WARNING: Not using remount-secure."
+         exit 0
+         ;;
+      1)
+         "${output_command[@]}" "INFO: level 1/3 (low)"
+         ;;
+      2)
+         "${output_command[@]}" "INFO: level 2/3 (medium)"
+         most_noexec_maybe=",noexec"
+         ;;
+      3)
+         "${output_command[@]}" "INFO: level 3/3 (high)"
+         most_noexec_maybe=",noexec"
+         home_noexec_maybe=",noexec"
+         ;;
+      *)
+         "${output_command[@]}" "ERROR: Unrecognized level '${1}'!"
+         exit 1
+         ;;
+   esac
+}
+
 parse_options() {
    ## Thanks to:
    ## https://mywiki.wooledge.org/BashFAQ/035
@@ -84,29 +121,13 @@ parse_options() {
    while :
    do
        case ${1:-} in
-           0)
-               "${output_command[@]}" "WARNING: Not using remount-secure."
-               exit 0
+           0|1|2|3)
+               level_to_mount_options "${1}"
                shift
                ;;
-           1)
-               "${output_command[@]}" "INFO: level 1/3 (low)"
-               most_noexec_maybe=""
-               home_noexec_maybe=""
-               parsed=true
-               shift
-               ;;
-           2)
-               "${output_command[@]}" "INFO: level 2/3 (medium)"
-               most_noexec_maybe=",noexec"
-               home_noexec_maybe=""
-               parsed=true
-               shift
-               ;;
-           3)
-               "${output_command[@]}" "INFO: level 3/3 (high)"
-               most_noexec_maybe=",noexec"
-               home_noexec_maybe=",noexec"
+           --check)
+               "${output_command[@]}" "INFO: --check (audit only)"
+               option_check=true
                parsed=true
                shift
                ;;
@@ -129,6 +150,7 @@ parse_options() {
        esac
    done
 
+   [[ -v option_check ]] || option_check=false
    [[ -v option_force ]] || option_force=""
    [[ -v parsed ]] || parsed=false
    [[ -v home_noexec_maybe ]] || home_noexec_maybe=""
@@ -148,6 +170,30 @@ parse_options() {
    else
       "${output_command[@]}" "INFO: using noexec for most (not all): yes"
       return 0
+   fi
+
+   if [ "${parsed}" = 'false' ]; then
+      if [ "${option_check}" = 'true' ]; then
+         level_to_mount_options 3
+         parsed='true'
+      else
+         local cmdline
+         cmdline=''
+         if [ -r /proc/cmdline ]; then
+            read -r cmdline < /proc/cmdline || true
+         elif [ -r /proc/1/cmdline ]; then
+            cmdline="$(tr '\0' ' ' < /proc/1/cmdline)" || true
+         fi
+         if [[ "${cmdline}" =~ (^| )"remountsecure"(=([^ ]*)?)?($| ) ]]; then
+            if [ -n "${BASH_REMATCH[3]:-}" ] \
+               && [[ "${BASH_REMATCH[3]}" =~ ^(0|1|2|3)$ ]]; then
+               level_to_mount_options "${BASH_REMATCH[3]}"
+            else
+               level_to_mount_options 3
+            fi
+            parsed='true'
+         fi
+      fi
    fi
 
    if [ "${parsed}" = "true" ]; then
@@ -172,6 +218,11 @@ preparation() {
 }
 
 remount_secure() {
+   if [ "${option_check}" = "true" ]; then
+      audit_mount_options
+      return 0
+   fi
+
    "${output_command[@]}" ""
 
    ## ${FUNCNAME[1]} is the name of the calling function. I.e. the function
@@ -216,15 +267,60 @@ remount_secure() {
       "${output_command[@]}" "INFO: Executing: mount --make-private --options remount,${intended_mount_options} ${mount_folder}"
       mount --make-private --options "remount,${intended_mount_options}" "${mount_folder}" || exit_code=100
    else
-      "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using mount bind."
-      "${output_command[@]}" "INFO: Executing: mount --make-private --options ${intended_mount_options} --bind ${mount_folder} ${mount_folder}"
-      mount --make-private --options "${intended_mount_options}" --bind "${mount_folder}" "${mount_folder}" || exit_code=101
+      "${output_command[@]}" "INFO: '${mount_folder}' not yet mounted, therefore using recursive bind mount."
+      "${output_command[@]}" "INFO: Executing: mount --make-private --options ${intended_mount_options} --rbind ${mount_folder} ${mount_folder}"
+      mount --make-private --options "${intended_mount_options}" --rbind "${mount_folder}" "${mount_folder}" || exit_code=101
    fi
 
    new_mount_options="$(findmnt --noheadings --output options -- "${mount_folder}")" || true
    "${output_command[@]}" "INFO: '${mount_folder}' new_mount_options: '${new_mount_options}'"
 
    touch "${status_file_full_path}"
+}
+
+audit_mount_options() {
+   local live_options intended_rest intended_option missing findmnt_rc
+
+   findmnt_rc=0
+   live_options="$(findmnt --noheadings --output options --target "${mount_folder}" | tail -n 1)" || findmnt_rc="$?"
+
+   ## findmnt always exits 1 for any error.
+   ## live_options should always contain at least "ro" or "rw".
+   if [ "${findmnt_rc}" != "0" ] || [ -z "${live_options}" ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' error reading mount options (findmnt rc: '${findmnt_rc}')"
+      deviation_count=$((deviation_count + 1))
+      return 0
+   fi
+
+   missing=""
+   intended_rest="${intended_mount_options}"
+   while [ -n "${intended_rest}" ] ; do
+      intended_option="${intended_rest%%,*}"
+      case ",${live_options}," in
+         *",${intended_option},"*)
+            true "INFO: '${mount_folder}' has '${intended_option}'"
+            ;;
+         *)
+            missing="${missing:+"${missing},"}${intended_option}"
+            ;;
+      esac
+      if [ "${intended_rest}" = "${intended_option}" ] ; then
+         intended_rest=""
+      else
+         intended_rest="${intended_rest#*,}"
+      fi
+   done
+
+   if [ -n "${missing}" ] ; then
+      "${output_command[@]}" "DEVIATION: '${mount_folder}' missing '${missing}' (have: '${live_options}')"
+      deviation_count=$((deviation_count + 1))
+   else
+      "${output_command[@]}" "OK: '${mount_folder}' has intended mount options ('${intended_mount_options}')"
+   fi
+
+   if [ "${deviation_count}" -gt 0 ] ; then
+      exit_code=1
+   fi
 }
 
 _boot() {
@@ -284,6 +380,16 @@ _var_tmp() {
 _var_log() {
    mount_folder="${NEWROOT}/var/log"
    intended_mount_options="nosuid,nodev,noexec"
+   remount_secure
+}
+
+_var_cache() {
+   mount_folder="${NEWROOT}/var/cache"
+   ## TODO: This will break vbox-guest-installer, as it extracts the Guest
+   ## Additions installer to
+   ## /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself, then
+   ## runs it from there. Should we really allow this to be noexec?
+   intended_mount_options="nosuid,nodev${most_noexec_maybe}"
    remount_secure
 }
 
@@ -368,6 +474,7 @@ end() {
 main() {
    init
    parse_options "$@"
+   require_root_maybe
    preparation
 
    _boot
@@ -378,6 +485,7 @@ main() {
    _tmp
    _var_tmp
    _var_log
+   _var_cache
    _var
    _usr
    _home

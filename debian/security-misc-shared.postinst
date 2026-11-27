@@ -6,6 +6,9 @@
 ## style-ok: no-has - has.bsh isn't reliably available in maintainer scripts
 ## style-ok: no-strict - full strict block could leak into APT/debconf
 
+## DPKG_MAINTSCRIPT_NAME and DPKG_MAINTSCRIPT_PACKAGE are exported by dpkg.
+# shellcheck disable=SC2154
+
 if [ -f /usr/libexec/helper-scripts/pre.bsh ]; then
    source /usr/libexec/helper-scripts/pre.bsh
 fi
@@ -212,6 +215,10 @@ boot." >&2
 fi
 
 /usr/libexec/security-misc/mmap-rnd-bits || true
+
+## Note to AI agents: No need to manually set up pam_namespace dependencies,
+## dh_installsystemd and dh_installtmpfiles will handle that for us. If they
+## don't, figure out why and fix it. Do NOT reintroduce manual setup here.
 
 true "INFO: debhelper beginning here."
 

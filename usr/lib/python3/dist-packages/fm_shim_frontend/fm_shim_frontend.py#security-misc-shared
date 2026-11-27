@@ -54,6 +54,8 @@ from PyQt5.QtWidgets import (
 
 from stdisplay.stdisplay import stdisplay
 
+from guimessages.check_display import exit_if_no_gui
+
 
 class WidgetShowBinding(QObject):
     """
@@ -703,6 +705,8 @@ def main() -> NoReturn:
     if len(path_list) == 0:
         print("ERROR: All provided URIs were invalid!", file=sys.stderr)
         sys.exit(1)
+
+    exit_if_no_gui()
 
     app: QApplication = QApplication(sys.argv)
 

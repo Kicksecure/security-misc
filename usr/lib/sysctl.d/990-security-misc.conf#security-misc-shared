@@ -91,6 +91,14 @@ dev.tty.ldisc_autoload=0
 ##
 vm.unprivileged_userfaultfd=0
 
+## Forbid creation of executable memfds. Makes it harder to create "ghost"
+## executables or bypass W^X.
+##
+## https://docs.kernel.org/userspace-api/mfd_noexec.html
+## https://man7.org/linux/man-pages/man2/memfd_create.2.html
+##
+vm.memfd_noexec=2
+
 ## Disables kexec, which can be used to replace the running kernel.
 ## Useful for live kernel patching without rebooting.
 ##

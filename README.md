@@ -759,6 +759,28 @@ See:
 
 - `/usr/share/pam-configs/umask-security-misc`
 
+#### User-private temporary directories
+
+Each user account gets its own unique `/tmp`, `/var/tmp`, and `/dev/shm`, using
+the PAM module `pam_namespace`. This prevents accounts from seeing or
+interfering with other account's temporary files and shared memory. All
+sessions for the same user see the same versions of these directories.
+
+- `/tmp` and `/dev/shm` dirs are created in and bind-mounted from
+  `/run/pam-namespace`. These dirs have hardened mount options set to make it
+  more difficult to bypass write-xor-execute hardening.
+- `/var/tmp` uses an on-disk per-account instance under `/var/tmp/tmp-inst/`,
+  which persists across reboots.
+
+See:
+
+- `/usr/share/pam-configs/namespace-security-misc`
+- `/etc/security/namespace.d/30_security-misc.conf`
+- `/usr/libexec/security-misc/pam-namespace-init`
+- `/usr/lib/tmpfiles.d/30_security-misc-polyinstantiation.conf`
+- `/usr/lib/systemd/system/run-pam-namespace.mount`
+- https://www.kicksecure.com/wiki/Dev/Strong_Linux_User_Account_Isolation
+
 ### SUID / SGID removal and permission hardening
 
 #### SUID / SGID removal
@@ -1015,11 +1037,6 @@ See: `/usr/lib/systemd/system-preset/50-security-misc.preset`
 
 - Set `dracut` `reproducible=yes` setting.
   `/etc/dracut.conf.d/30-security-misc.conf`
-
-- A `virusforget` script detects unauthorized changes to a set of sensitive
-  files by comparing them against a stored baseline. Work in progress - the
-  implementation will likely change significantly.
-  `/usr/libexec/security-misc/virusforget`
 
 - A custom `askpass` helper provides a GUI password prompt via `yad` for
   superuser actions.
