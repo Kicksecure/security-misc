@@ -9,9 +9,6 @@
 ## Debug log if enabled can be found in file:
 ## /root/pam-info-debug.txt
 
-# shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/get_kernel_param.bsh
-source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/get_kernel_param.bsh
-
 true "$0: START PHASE 1"
 
 if test -f /etc/pam-info-debug || test -f /usr/local/etc/pam-info-debug ; then
@@ -123,7 +120,7 @@ if [ "$PAM_USER" = 'sysmaint' ]; then
 fi
 
 if [ "$PAM_USER" != 'sysmaint' ]; then
-   if [ "$(get_kernel_param 'boot-role')" = 'sysmaint' ]; then
+   if [ "$(get-kernel-param 'boot-role')" = 'sysmaint' ]; then
       printf '%s\n' "$0: WARNING: Use account 'sysmaint' for system maintenance. See https://www.kicksecure.com/wiki/Sysmaint" >&2
    fi
 fi
